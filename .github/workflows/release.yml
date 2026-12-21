@@ -20,6 +20,7 @@ name: Build and release
 # The pipeline reads no secret: the GITHUB_TOKEN of the run pushes the
 # release commit, the tag, the image and the GitHub release.
 on:
+  workflow_dispatch:
   pull_request:
     branches:
       - 'main'
