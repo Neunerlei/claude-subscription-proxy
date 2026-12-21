@@ -649,7 +649,7 @@ Python 3.
 
 ## 9. The image
 
-`Dockerfile` and `.github/workflows/deploy.yml` hold the details. This part
+`Dockerfile` and `.github/workflows/release.yml` hold the details. This part
 gives the shape.
 
 ### The two stages
@@ -700,20 +700,49 @@ trusted.
 
 ### The pipeline
 
-`.github/workflows/deploy.yml` runs on a push to `main`, on a pull request to
-`main`, and by hand. Four jobs:
+`.github/workflows/release.yml` runs on pull requests to `main`, and on
+nothing else: not on a push, not on a tag, not by hand. An open pull request
+runs the gates. A merged pull request makes a release (D36). Three jobs:
 
 | Job | What it does |
 |---|---|
-| `test` | The five gates of part 12, on the runner. |
-| `build-and-push` | Builds the image for `linux/amd64` and pushes it to the public registry. It runs on a push to `main` and by hand, not on a pull request. |
-| `deploy` | Calls the Dokploy deployment webhook, through the repository secret `DOKPLOY_DEPLOYMENT_WEBHOOK`. The job skips until the secret exists. |
+| `test` | The five gates of part 12, on the runner. An open pull request: on its merge ref. A merged one: on `main`. |
+| `release` | Runs after a merge only. The action `TriPSs/conventional-changelog-action` reads the commits since the last tag and bumps the crate version in `Cargo.toml`. The hook `.github/scripts/sync-cargo-lock.js` copies the version into `Cargo.lock`, because each build runs with `--locked`. Then the job builds the image for `linux/amd64`, pushes it, pushes the release commit `chore(release): v<version> [skip ci]` with its tag `v<version>` to `main`, and opens the GitHub release with the changelog. |
 | `remove-old-images` | Removes old images; the five most recent stay. |
 
-The image is `ghcr.io/neunerlei/claude-subscription-proxy`. Its tags: `latest`,
-`sha-<short sha>`, and `v<version from Cargo.toml>`. A git tag `v*` becomes an
-image tag too. The package is public, so the compose file in the `ops`
-repository pulls it without a registry login.
+The version follows the Conventional Commits specification, through the
+preset `conventionalcommits` of the action:
+
+| The merge has a commit with | The version | Example from 2.1.0 |
+|---|---|---|
+| `!` after the type, or a `BREAKING CHANGE:` footer | A new major version | 3.0.0 |
+| The type `feat` | A new minor version | 2.2.0 |
+| The type `fix` or `perf` | A new patch version | 2.1.1 |
+| None of these (`docs`, `chore`, `ci`, `refactor`, a merge commit) | No release: the job `release` skips its steps | — |
+
+With a squash merge, the title of the pull request is the commit message, so
+the title follows the specification too. The workflow names the preset
+because the default preset `angular` of the action reads no `!`: measured
+with v6.5.0, a merge with `feat!:` alone made no release.
+
+The release commit and its tag reach `main` after the image. A failed image
+build thus leaves nothing on `main`, and "Re-run failed jobs" starts from a
+clean state. A second merge that waits for a running release finds the
+release commit of the first one and skips: its commits are part of that
+release.
+
+The pipeline reads no secret: the `GITHUB_TOKEN` of the run makes the commit,
+the tag, the image and the GitHub release.
+
+The image is `ghcr.io/neunerlei/claude-subscription-proxy`. Its tags:
+`v<version>`, `latest`, and `sha-<short sha>` of the release commit. The
+package is public, so the compose file in the `ops` repository pulls it
+without a registry login.
+
+The pipeline deploys nothing. Dokploy deploys the compose file of `ops` on a
+push that touches the service directory, and a new image in the registry is
+not such a push. To run a new version: redeploy the service in Dokploy, or
+pin `v<version>` in the compose file and push `ops`.
 
 ## 10. The plugin example
 
@@ -771,7 +800,8 @@ claude-subscription-proxy/
 ├── Dockerfile  .dockerignore
 ├── README.md                       this file
 ├── AGENTS.md                       the entry point for coding agents in this repository
-├── .github/workflows/deploy.yml    the pipeline (part 9)
+├── .github/workflows/release.yml   the pipeline (part 9)
+├── .github/scripts/sync-cargo-lock.js   the hook of the release: the new version in Cargo.lock
 ├── container/custom/               the nginx snippet that the image bakes in
 ├── src/            the library, the server binary, the relay subcommand, the stub CLI
 ├── tests/          the integration tests
@@ -884,8 +914,9 @@ docker volume rm claude-proxy-local
 forwards to the proxy on the loopback interface. The `test` job of the
 pipeline runs the same five gates on the runner (part 9).
 
-The deployment builds nothing in this repository. A push to `main` runs the
-pipeline; it pushes the image, and the `deploy` job calls the Dokploy webhook.
-Dokploy pulls the image and runs the compose file of the `ops` repository
-(`piglet/ai/claude-subscription-proxy/docker-compose.yml`). The operational
-variables of the service ride with that compose file.
+The deployment builds nothing in this repository. A merged pull request runs
+the pipeline: it makes the version, pushes the image and opens the GitHub
+release (part 9). It deploys nothing. Dokploy runs the compose file of the
+`ops` repository (`piglet/ai/claude-subscription-proxy/docker-compose.yml`),
+which pulls the image. The operational variables of the service ride with
+that compose file.

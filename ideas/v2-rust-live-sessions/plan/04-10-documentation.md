@@ -27,16 +27,16 @@ Source: Part 10 of `IDEA.md`.
 | 6 | The session header | Which headers the proxy reads. The gateway setting. |
 | 7 | Rollback | Back to the previous image: pin its tag in the compose file of `ops`. Back to the Python proxy: build it from `history/` (D34, D35). |
 | 8 | The checks against the upstream | How to run the acceptance task. How to run the report. |
-| 9 | The image and the pipeline | The two stages. The pipeline: the four jobs and the tags. The pinned version of the CLI and how to change it. |
+| 9 | The image and the pipeline | The two stages. The pipeline: the jobs, the version rule and the tags. The pinned version of the CLI and how to change it. |
 | 10 | The plugin example | The OpenCode plugin that sends the session header. An example, not a part of the product. |
 | 11 | Rust concepts | See below. |
 | 12 | Development | The gates. The stub CLI. The layout of the crate. The probes. The pipeline. |
 
 ## Rules for the README
 
-- The README documents the deployment: the pipeline builds the image, and
-  Dokploy deploys the compose file of `ops`. It does not document a manual
-  first-time setup on piglet.
+- The README documents the deployment: the pipeline makes the image after a
+  merged pull request (D36), and Dokploy deploys the compose file of `ops`.
+  It does not document a manual first-time setup on piglet.
 - A part "Local verification" shows the commands for a development machine:
   the gates, the image build, and `curl http://localhost/health` from a
   local container (through nginx, port 80).

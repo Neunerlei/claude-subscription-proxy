@@ -78,7 +78,7 @@ into this plan, so implementation does not depend on reading them.
 | [`04-06-conversation-id.md`](04-06-conversation-id.md) | The content match as the base, the session header, the gateway setting, the plugin example |
 | [`04-07-rust-shape.md`](04-07-rust-shape.md) | The crate, the modules, the dependencies, the stub CLI, the kinds of tests, the gates, the code conventions |
 | [`04-07-rust-shape.example.md`](04-07-rust-shape.example.md) | The manifest, the module tree, the event reader, the start of a CLI with the OOM score |
-| [`04-08-container-and-deployment.md`](04-08-container-and-deployment.md) | The image, the compose file, Dokploy, the move of the directory, the rollout, the rollback |
+| [`04-08-container-and-deployment.md`](04-08-container-and-deployment.md) | The image, the compose file, Dokploy, the pipeline, the move of the directory, the rollout, the rollback |
 | [`04-09-observability.md`](04-09-observability.md) | The log lines, the usage of a turn, `/health`, `/quota`, the report |
 | [`04-10-documentation.md`](04-10-documentation.md) | The parts of the README, the Rust concepts |
 | [`04-11-probes.md`](04-11-probes.md) | The risks and the checks against the upstream after the deploy |
@@ -254,7 +254,8 @@ All lines: [04-09-observability.md](04-09-observability.md).
 claude-subscription-proxy/   (the code repository)
 ├── Cargo.toml  Cargo.lock  rust-toolchain.toml
 ├── Dockerfile  README.md
-├── .github/workflows/deploy.yml   the pipeline
+├── .github/workflows/release.yml   the pipeline
+├── .github/scripts/sync-cargo-lock.js   the hook of the release: the version in Cargo.lock
 ├── container/custom/nginx/proxy/  the nginx snippet of the service
 ├── src/            the library, the binary, the stub CLI
 ├── tests/          the integration tests

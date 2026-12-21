@@ -23,7 +23,7 @@ cargo build --release --locked
 ```
 
 Run the five gates before you report a change as complete. The pipeline
-(`.github/workflows/deploy.yml`) runs the same five.
+(`.github/workflows/release.yml`) runs the same five.
 
 - Gate 3 needs the feature `test-stubs`: it builds the stub CLI `stub-claude`, and the tests start it through `CLAUDE_BIN`. No test needs the real `claude` CLI or a credential.
 - Gate 4 is the build without the feature: the production configuration, the one the image ships. `PROXY_SESSION_MODE` does not exist there (D34).
@@ -52,10 +52,12 @@ Run the five gates before you report a change as complete. The pipeline
 - `src/session.rs` is the session loop (an actor that owns the CLI process), the registry and the admission. It is the largest and the most delicate module. `src/cli.rs` is the CLI engine: the process, the response tracker, the failure classifier.
 - `history/` holds the Python proxy and the first Rust draft. Git ignores it, and it exists only on the machine of the author: a clone and a worktree have no `history/`. Nothing in this repository builds it.
 - The deployment files are not in this repository. The compose file and `_dokploy.env` are in the `ops` repository, in `piglet/ai/claude-subscription-proxy/`. The gateway configuration is `piglet/ai/litellm/config.yaml` there.
-- A push to `main`, a tag `v*` and a manual run push the public image `ghcr.io/neunerlei/claude-subscription-proxy`. On `main`, the `deploy` job then calls the Dokploy webhook: that is the production deployment. The job skips until the secret `DOKPLOY_DEPLOYMENT_WEBHOOK` exists. A pull request runs the gates only.
+- The pipeline is `.github/workflows/release.yml`. It runs on pull requests to `main` only (D36). An open pull request runs the five gates. A merged pull request makes a new version: `TriPSs/conventional-changelog-action` bumps `version` in `Cargo.toml`, the hook `.github/scripts/sync-cargo-lock.js` copies it into `Cargo.lock`, the job pushes the public image `ghcr.io/neunerlei/claude-subscription-proxy` with the tags `v<version>`, `latest` and `sha-<short sha>`, pushes the release commit and its tag to `main`, and opens the GitHub release. The pipeline deploys nothing and reads no secret.
+- A merge makes a release through its commit messages only: `feat` is a minor version, `fix` and `perf` are a patch, `!` or a `BREAKING CHANGE:` footer is a major version (the preset `conventionalcommits`). The default preset `angular` of the action reads no `!`. With a squash merge, the title of the pull request is the commit message.
 
 ## Traps
 
+- Never run `TriPSs/conventional-changelog-action` in the repository itself, not even with `git-push: false`. It bumps `Cargo.toml` in its working directory, then runs `git add .`, commits and tags. A local check runs in a clone under `/tmp/opencode/`, with its remote removed.
 - `STUB_SCRIPT` is one variable of the process, thus each test that reaches the stub holds one lock (`stub_guard()` in `tests/common/mod.rs`). The integration tests of one binary do not run in parallel. That is the design.
 - A test that needs the flat path uses `flat_config`: it pins `PROXY_SESSION_MODE=flat`. With the default `live`, a flat stub reads stdin to the end against the open stdin of a live session. The stub does not answer, and the test wedges.
 - A stand-in that reads stdin to the end hangs in a live session. stdin stays open there.

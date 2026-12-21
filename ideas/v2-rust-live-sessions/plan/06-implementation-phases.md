@@ -90,7 +90,7 @@ Rules of [04-08-container-and-deployment.md](04-08-container-and-deployment.md),
 | 1.7.1 | Read the Debian version of the runtime base image. | — | Done by the orchestrator on 2026-12-16: `neunerlei/python-nginx:3.15` is Debian 13 (trixie). Builder tag `rust:1.97-slim-trixie`. The runtime base image changed to `neunerlei/nginx:1.31` on 2026-12-18 (D35), also Debian 13. |
 | 1.7.2 | Write the Dockerfile with two stages. | 1.6.2, 1.7.1 | Done. Rules 1 to 12 of [04-08-container-and-deployment.md](04-08-container-and-deployment.md). No startup hook: `USER_OWNED_DIRECTORIES` prepares the volume (D35). The pipeline keeps the Dockerfile current. |
 | 1.7.3 | Write the compose file. | 1.7.2 | `docker compose config` is valid. |
-| 1.7.4 | Build the image. Start one local container. | 1.7.3 | Done. `curl http://localhost/health` (port 80, through nginx) answers. No credential is necessary. The pipeline now builds the image on each push (D35). |
+| 1.7.4 | Build the image. Start one local container. | 1.7.3 | Done. `curl http://localhost/health` (port 80, through nginx) answers. No credential is necessary. The pipeline now builds the image after each merged pull request (D36; before that date: on each push, D35). |
 
 **Acceptance of phase 1:**
 
@@ -181,8 +181,8 @@ Rules of [04-08-container-and-deployment.md](04-08-container-and-deployment.md),
 ## Phase 4 — Rollout
 
 > **Goal:** The author pushes two repositories: the code repository, then
-> `ops` (D35). The pipeline builds the image. The push of `ops` deploys the
-> proxy and the gateway.
+> `ops` (D35). The first merged pull request makes the first image (D36).
+> The push of `ops` deploys the proxy and the gateway.
 
 The author does the tasks of this phase. The agent prepares the state.
 
@@ -192,7 +192,7 @@ The author does the tasks of this phase. The agent prepares the state.
 | 4.1.1 | Work through the pre-push checklist, including the Dokploy environment values. | 3.4.3 | [04-08-container-and-deployment.md](04-08-container-and-deployment.md). |
 | 4.1.2 | Check the Watch Paths pattern in the Dokploy UI. | 4.1.1 | Observation O4. |
 | 4.1.3 | Confirm that the old directories are in `history/` in the directory of the code repository (ignored by Git: it stays on the machine of the author and is not published). | 4.1.1 | Done differently than planned (D35): the move of 2026-12-18 put `claude-subscription-proxy-python/` and `claude-subscription-proxy-rust/` there. No deletion. |
-| 4.1.4 | Commit by path and push. First the code repository: the secret `DOKPLOY_DEPLOYMENT_WEBHOOK`, the commit, the push. The pipeline runs the gates, builds and pushes the image, and the `deploy` job calls the webhook. Then `ops`: the compose file, `_dokploy.env`, the two `api_base` lines of the gateway, the commit, the push. | 4.1.2, 4.1.3 | Conventional commit messages, without markers of a model. The image with the tag `latest` must exist before the push of `ops` deploys the compose file that pulls it. |
+| 4.1.4 | Commit by path and push. First the code repository: the commit, the push. The push creates `main`; the pipeline runs on pull requests only. Then one pull request with a `feat` or a `fix` commit; its merge makes the first release and the image (D36). Then `ops`: the compose file, `_dokploy.env`, the two `api_base` lines of the gateway, the commit, the push. | 4.1.2, 4.1.3 | Conventional commit messages, without markers of a model. Optional before the merge: the tag `v2.0.0` on the first commit of `main`, pushed by hand. Without it, the first changelog starts at the root commit, and `feat: initial commit` counts. The image with the tag `latest` must exist before the push of `ops` deploys the compose file that pulls it. |
 | 4.1.5 | Confirm the deploy. | 4.1.4 | `/health` through port 80 shows `"mode":"live"`. |
 
 ## Phase 5 — Checks against the upstream

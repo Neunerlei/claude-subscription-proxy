@@ -15,7 +15,8 @@ in `piglet/ai/claude-subscription-proxy/` (D35).
   port 80, and Supervisor runs the proxy binary in the same container.
 - Dokploy deploys the service directory of `ops` on each push to `main` that
   touches it. A push to the code repository deploys nothing by itself: the
-  pipeline builds the image, and its `deploy` job calls the Dokploy webhook.
+  pipeline makes a release after a merged pull request and builds the image
+  (D36). Nothing calls Dokploy from the code repository.
 - The rollout is two pushes: the code repository first, then `ops`. The image
   must exist before the compose file that pulls it is deployed. Nothing is
   committed during the build. The author commits and pushes.
@@ -201,12 +202,33 @@ Dokploy deploys the service directory of `ops`. The registration follows
 | What a deploy does | A fresh clone of `HEAD` of `main`. Then `docker compose -p <app> --env-file <service>/.env -f <path> up -d --remove-orphans`. `pull_policy: always` pulls the image again. The container is replaced when the image changed. |
 | Environment tab | Dokploy writes a `.env` next to the compose file from the Environment tab. The contract is `_dokploy.env`: one entry, `PROXY_LOG_LEVEL=`. |
 
-- The pipeline of the code repository calls the deployment webhook after each
-  build. The webhook deploy pulls `latest`.
-- A change outside the Watch Paths — a new image in the registry — needs the
-  webhook or a manual deployment.
+- The pipeline of the code repository calls no webhook (D36). A new image in
+  the registry does not redeploy the service.
+- Three ways to deploy a new image: a redeploy in the Dokploy UI; the
+  deployment webhook, called by hand; or a push to `ops` that touches the
+  service directory, for example with a pinned `v<version>` in the compose
+  file.
 - Check the Watch Paths pattern in the UI before the push. Not verified: how
   the pattern matches a sibling directory with a longer name.
+
+## The pipeline
+
+The file is `.github/workflows/release.yml` (D36). The shape follows the
+`release.yml` of `keycloak-infrastructure/themes`, with
+`TriPSs/conventional-changelog-action`.
+
+| Fact | Detail |
+|---|---|
+| Trigger | Pull requests to `main`, and nothing else: not a push, not a tag, not a run by hand. |
+| `test` | The five gates. An open pull request: on its merge ref. A merged one: on `main`. |
+| `release` | After a merge only. The action (preset `conventionalcommits`) bumps `version` in `Cargo.toml`. The hook `.github/scripts/sync-cargo-lock.js` copies the version into `Cargo.lock`. The job builds and pushes the image, then pushes the release commit and its tag to `main`, then opens the GitHub release with the changelog. |
+| `remove-old-images` | Keeps the five newest images in the registry. |
+| Version rule | `feat` is a minor version. `fix` and `perf` are a patch. `!` or a `BREAKING CHANGE:` footer is a major version. A merge without such a commit makes no release. |
+| Release commit | `chore(release): v<version> [skip ci]`, on `main`, with the annotated tag `v<version>`. |
+| Image tags | `v<version>`, `latest`, `sha-<short sha>` of the release commit. |
+| Secrets | None. The `GITHUB_TOKEN` of the run does each write. |
+| Deployment | None. Dokploy deploys the compose file of `ops`. |
+| Order | The image is pushed before the release commit. A failed image build leaves nothing on `main`, and "Re-run failed jobs" starts from a clean state. |
 
 ## Work location: the move
 
@@ -249,7 +271,7 @@ must exist before the compose file that pulls it is deployed.
 | # | Check |
 |---|---|
 | 1 | The five gates pass, locally and in the pipeline job `test`: `cargo fmt --check`, `cargo clippy --locked --all-targets --features test-stubs -- -D warnings`, `cargo test --locked --features test-stubs`, `cargo test --locked --lib` (the build without the feature, the configuration of the image), `cargo build --release --locked`. |
-| 2 | The image builds in the pipeline job `build-and-push` and is in the registry. A local container answers `/health` on port 80. No credential is necessary for this. |
+| 2 | The image builds in the pipeline job `release` and is in the registry. A local container answers `/health` on port 80. No credential is necessary for this. |
 | 3 | The compose file of `ops` validates with the command of `ENV-SECRETS.md` and shows `mem_limit`. |
 | 4 | The gateway configuration is valid YAML. |
 | 5 | The README of the code repository is complete. |
@@ -259,14 +281,14 @@ must exist before the compose file that pulls it is deployed.
 | 7b | The control run of the acceptance test ran against the Python proxy in production, the same day as the live run (the task 4.0.1). Its log is exported. |
 | 7c | For the checks after the deploy: `PROXY_LOG_LEVEL=debug` in the Environment tab. Five observations read debug lines (`system init`, `response end`, `match fail`, `session repeat`, `result event`). The default level hides them. Back to the default after the checks. |
 | 7d | Q12: one look at a production `quota.json` confirms the field types. |
-| 8 | The secret `DOKPLOY_DEPLOYMENT_WEBHOOK` exists in the code repository. Without it, the `deploy` job skips and nothing deploys. |
+| 8 | The code repository has no secret (D36). The deployment of the new image is a step of its own after the release: a redeploy in the Dokploy UI, or the push of `ops`. |
 | 9 | Commit each repository by path. Conventional commit messages, without markers of a model. The code repository first, then `ops`. |
-| 10 | Push. The code repository first: the pipeline runs the gates, builds the image, pushes it to the registry, and the `deploy` job calls the webhook. Then `ops`: the push deploys the proxy and the gateway. |
+| 10 | Push. The code repository first: the push creates `main`. The pipeline runs on pull requests only, so the first image comes from the first merged pull request after it (D36). Then `ops`: the push deploys the proxy and the gateway. |
 
 After the pushes:
 
-1. The pipeline of the first push ran the gates, built the image, pushed it
-   to the registry, and called the deployment webhook.
+1. The pipeline of the first merged pull request ran the gates, made the
+   first release and pushed the image to the registry (D36).
 2. The push of `ops` deployed the proxy and the gateway.
 3. `GET /health` of the proxy through port 80 shows `"mode":"live"`.
 4. The checks after the deploy start. See [04-11-probes.md](04-11-probes.md).
@@ -290,9 +312,9 @@ The author resolves it before the commit, or leaves it out.
 
 ## Secrets
 
-The code repository holds one secret: `DOKPLOY_DEPLOYMENT_WEBHOOK`, the
-deployment webhook of Dokploy. The `deploy` job of the pipeline reads it. The
-job skips until the secret exists.
+The code repository holds no secret (D36). The `GITHUB_TOKEN` of the run
+pushes the release commit, the tag, the image and the GitHub release. The
+secret `DOKPLOY_DEPLOYMENT_WEBHOOK` of the pipeline of D35 is not read anymore.
 
 The subscription token is in no file of either repository. It lives in the
 environment of the gateway and arrives with each request.

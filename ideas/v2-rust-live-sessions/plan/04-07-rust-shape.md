@@ -26,7 +26,8 @@ claude-subscription-proxy/
 ├── .dockerignore
 ├── .gitignore
 ├── Dockerfile
-├── .github/workflows/deploy.yml
+├── .github/scripts/sync-cargo-lock.js   the hook of the release pipeline
+├── .github/workflows/release.yml
 ├── README.md
 ├── container/custom/nginx/proxy/   the nginx snippet of the service
 ├── src/

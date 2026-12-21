@@ -1,0 +1,215 @@
+name: Build and release
+
+# CI and release of claude-subscription-proxy. Three jobs, in a chain:
+#   test               the five gates of README part 12 (format, lint, two
+#                      test runs, release build) - on every pull request to
+#                      main, open or merged.
+#   release            only after a merge into main, and only when the merge
+#                      has a release-worthy commit (a `feat`, a `fix`, a
+#                      `perf` or a breaking change): a new version from the
+#                      conventional commits; the image of that version in the
+#                      PUBLIC registry ghcr.io/neunerlei/
+#                      claude-subscription-proxy (the repository is public,
+#                      so the image is too; one image, linux/amd64 only -
+#                      the server is an OptiPlex 7060); and the GitHub
+#                      release with the changelog.
+#   remove-old-images  prune old image versions on GHCR, keep the 5 newest.
+# The pipeline deploys nothing (D36). A new image in the registry does not
+# redeploy the service: Dokploy deploys the compose file of the `ops`
+# repository, not this repository.
+# The pipeline reads no secret: the GITHUB_TOKEN of the run pushes the
+# release commit, the tag, the image and the GitHub release.
+on:
+  pull_request:
+    branches:
+      - 'main'
+    # `closed` is the event of a merge. It is also the event of a close
+    # without a merge: the jobs tell the two apart.
+    types: [opened, synchronize, reopened, closed]
+
+jobs:
+  # The five gates of README part 12, each its own step so the log names
+  # the gate that failed.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A pull request that is closed without a merge changes nothing on main.
+    # The gates would run for nothing.
+    if: github.event.action != 'closed' || github.event.pull_request.merged == true
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+        with:
+          # An open pull request: the merge ref (the pull request on top of
+          # main), the default. A merged one: main itself, the state that
+          # the release builds. The merge ref of a closed pull request can
+          # be gone.
+          ref: ${{ github.event.action == 'closed' && 'main' || '' }}
+
+      # rust-toolchain.toml pins the channel ("1.97"): rustup on the runner
+      # reads the file on the first cargo call and installs that toolchain,
+      # so no separate setup action is needed. This step exists so the log
+      # shows which toolchain the gates ran on.
+      - name: Show the Rust toolchain
+        run: cargo --version
+
+      # The suite has about 466 tests: unit tests in the modules, and
+      # integration tests that run the real server and the real `relay`
+      # subcommand against the stub CLI (the feature `test-stubs` builds
+      # src/bin/stub_claude.rs; the tests start it through CLAUDE_BIN).
+      # Gate 4 (`cargo test --locked --lib`) runs the library tests WITHOUT
+      # the feature - the production configuration, the one the image ships.
+      - name: Gate 1 - formatting
+        run: cargo fmt --check
+
+      - name: Gate 2 - lint
+        run: cargo clippy --locked --all-targets --features test-stubs -- -D warnings
+
+      - name: Gate 3 - test suite with the stub CLI
+        run: cargo test --locked --features test-stubs
+
+      - name: Gate 4 - library tests, production configuration
+        run: cargo test --locked --lib
+
+      - name: Gate 5 - release build
+        run: cargo build --release --locked
+
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: test
+    # A release is the merge of a pull request into main. Nothing else makes
+    # one: not a push, not a tag, not a run by hand, not a pull request that
+    # was closed without a merge.
+    if: github.event.pull_request.merged == true
+    # One release at a time. Two merges in a row start two runs on nearly the
+    # same history. Without this group, the second run pushes a release
+    # commit onto a main that moved, and that push fails. The second run
+    # waits here instead. It then finds the first release commit on main and
+    # skips: its own commits are part of that release.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      # 'true' when the merge had no release-worthy commit. Nothing was built
+      # and nothing was pushed then.
+      skipped: ${{ steps.changelog.outputs.skipped }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          # The tip of main, not the merge ref of the pull request: the
+          # release commit and its tag go to main. The changelog needs the
+          # full history and the tags.
+          ref: main
+          fetch-depth: 0
+
+      # The action reads the conventional commits since the last tag. A `feat`
+      # is a minor version, a `fix` or a `perf` is a patch, a breaking change
+      # (`!` or a `BREAKING CHANGE:` footer) is a major version. Without such
+      # a commit, the action skips and sets the output `skipped` to 'true'.
+      - name: Bump the version and write the changelog
+        id: changelog
+        uses: TriPSs/conventional-changelog-action@v6
+        with:
+          github-token: ${{ github.token }}
+          # Not the default preset `angular`: it does not read the `!` of a
+          # breaking change. Measured with v6.5.0: `feat!: ...` made no
+          # release at all. The preset of the Conventional Commits spec
+          # reads `!` and the footer.
+          preset: conventionalcommits
+          # The crate version is the version of the release: Cargo.toml is
+          # the one version file. Each build runs with `--locked`, so the
+          # hook copies the new version into Cargo.lock before the commit.
+          version-file: Cargo.toml
+          version-path: package.version
+          pre-commit: .github/scripts/sync-cargo-lock.js
+          # The changelog goes into the GitHub release, not into a file.
+          output-file: 'false'
+          # The action commits and tags here. The push is a step of its own,
+          # after the image: a failed image build then leaves nothing on
+          # main, and "Re-run failed jobs" starts from a clean state.
+          git-push: 'false'
+
+      # GHCR requires lowercase image paths - the owner name may not be.
+      - name: Lowercase the repository path
+        if: steps.changelog.outputs.skipped == 'false'
+        id: repo
+        run: echo "name=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to the Container registry
+        if: steps.changelog.outputs.skipped == 'false'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The image is built from the working tree, which is now the release
+      # commit: Cargo.toml and Cargo.lock carry the new version.
+      - name: Extract metadata (tags, labels) for Docker
+        if: steps.changelog.outputs.skipped == 'false'
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          # The git state, not the event. The event is the pull request: its
+          # sha is a merge ref that is not on main, and its ref is not a
+          # branch. The checkout is main with the release commit on top, so
+          # `type=sha` and the label `revision` name that commit.
+          context: git
+          images: ghcr.io/${{ steps.repo.outputs.name }}
+          tags: |
+            type=raw,value=v${{ steps.changelog.outputs.version }}
+            type=raw,value=latest
+            type=sha,prefix=sha-
+
+      - name: Build and push Docker image
+        if: steps.changelog.outputs.skipped == 'false'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # `--follow-tags` pushes the annotated tag of the release with the
+      # branch, the same call that the action makes when it pushes itself.
+      - name: Push the release commit and its tag
+        if: steps.changelog.outputs.skipped == 'false'
+        run: git push origin main --follow-tags
+
+      - name: Create the GitHub release
+        if: steps.changelog.outputs.skipped == 'false'
+        uses: softprops/action-gh-release@v3
+        with:
+          token: ${{ github.token }}
+          tag_name: ${{ steps.changelog.outputs.tag }}
+          name: ${{ steps.changelog.outputs.tag }}
+          body: ${{ steps.changelog.outputs.clean_changelog }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
+  remove-old-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [release]
+    # Only after a push. A merge without a release-worthy commit pushes no
+    # image, and a failed release job pushes nothing to keep.
+    if: needs.release.outputs.skipped == 'false'
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Prune old image versions
+        uses: snok/container-retention-policy@v3.1.0
+        with:
+          account: user
+          token: ${{ secrets.GITHUB_TOKEN }}
+          image-names: 'claude-subscription-proxy'
+          keep-n-most-recent: 5
+          cut-off: 1h
