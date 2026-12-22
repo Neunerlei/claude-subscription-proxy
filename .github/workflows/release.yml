@@ -79,10 +79,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: test
-    # A release is the merge of a pull request into main. Nothing else makes
-    # one: not a push, not a tag, not a run by hand, not a pull request that
+    # A release is the merge of a pull request into main OR a manual run. Nothing else makes
+    # one: not a push, not a tag, not a pull request that
     # was closed without a merge.
-    if: github.event.pull_request.merged == true
+    if: github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch'
     # One release at a time. Two merges in a row start two runs on nearly the
     # same history. Without this group, the second run pushes a release
     # commit onto a main that moved, and that push fails. The second run
